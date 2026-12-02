@@ -1,0 +1,79 @@
+"""
+Ingest AIT-ADS scenarios (alert-by-alert stream) into alert_groups_raw.json.
+
+Mirrors run_ingest_cscas.py for the AIT-ADS dataset. For each scenario this
+converts data/alerts_csv/<scenario>_alerts.txt to alerts.json, tokenises and
+groups alerts into the TokenCache, ensures the feature manifest exists, and
+builds alert_groups_raw.json, the prerequisite artifact for scripts that
+only need alert_groups (not a trained model), e.g.:
+
+    python src/alert_triage/scripts/system_eval/run_temporal_decay.py ...
+
+Usage
+    python src/alert_triage/scripts/ingest/run_ingest_ait_ads.py fox harrison
+    python src/alert_triage/scripts/ingest/run_ingest_ait_ads.py --all
+    python src/alert_triage/scripts/ingest/run_ingest_ait_ads.py --all --window-size 5
+    python src/alert_triage/scripts/ingest/run_ingest_ait_ads.py --all --grouping-mode temporal_grouping
+
+Output (per scenario):
+    artifacts/cache/<scenario>/groups/<grouping-mode>/alert_groups/alert_groups_raw.json
+"""
+
+from __future__ import annotations
+
+import argparse
+
+from alert_triage.config import GroupingConfig
+from alert_triage.configs import load_scenarios
+from alert_triage.grouping import CSCAS_METHOD, FIXED_WINDOW_METHOD, TEMPORAL_METHOD
+from alert_triage.pipeline.pipeline import ingest_ait_scenario
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description="Ingest AIT-ADS scenarios into alert_groups_raw.json.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument(
+        "scenarios", nargs="*", help="Scenario names (e.g. fox harrison)."
+    )
+    parser.add_argument(
+        "--all",
+        action="store_true",
+        help="Ingest all AIT-ADS scenarios (see src/alert_triage/configs/scenarios.json).",
+    )
+    parser.add_argument(
+        "--grouping-mode",
+        default=FIXED_WINDOW_METHOD,
+        choices=[FIXED_WINDOW_METHOD, CSCAS_METHOD, TEMPORAL_METHOD],
+        help=f"Alert-grouping method to use (default: {FIXED_WINDOW_METHOD}).",
+    )
+    parser.add_argument(
+        "--window-size",
+        type=int,
+        default=2,
+        metavar="SECONDS",
+        help="Fixed-window size in seconds for alert grouping "
+        f"(only used when --grouping-mode={FIXED_WINDOW_METHOD}, default: 2).",
+    )
+    args = parser.parse_args()
+
+    if args.all:
+        scenarios = load_scenarios("ait-ads")
+        if args.scenarios:
+            print(f"[warn] --all overrides positional scenarios {args.scenarios}")
+    else:
+        scenarios = args.scenarios
+    if not scenarios:
+        parser.error("Provide at least one scenario name or use --all.")
+
+    grouping = GroupingConfig(mode=args.grouping_mode, window_size=args.window_size)
+
+    for scenario in scenarios:
+        print(f"\n[scenario={scenario}]")
+        out_path = ingest_ait_scenario(scenario, grouping=grouping)
+        print(f"  Done → {out_path}")
+
+
+if __name__ == "__main__":
+    main()
